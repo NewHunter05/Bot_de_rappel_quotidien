@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 )
 
 type Meteo struct {
@@ -40,7 +41,24 @@ func main() {
 	// 3. Sinon, affiche que c'est bon (sans afficher l'URL)
 	fmt.Println("URL chargée ✅")
 
-	meteoURL := "https://api.open-meteo.com/v1/forecast?latitude=44.84&longitude=-0.58&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Europe/Paris&forecast_days=1"
+	// Nouveau : on choisit le jour selon l'heure à Paris.
+	// Après midi -> prévisions de demain (case [1]).
+	// Avant midi -> prévisions d'aujourd'hui (case [0]).
+	// Comme ça, si GitHub envoie le message du soir en retard, après minuit,
+	// il donne quand même la météo du bon jour.
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		log.Fatal("Fuseau horaire introuvable :", err)
+	}
+	jour := 0
+	salutation := "🌤 Bonjour ! Météo à Bordeaux aujourd'hui"
+	if time.Now().In(paris).Hour() >= 12 {
+		jour = 1
+		salutation = "🌙 Bonsoir ! Météo à Bordeaux demain"
+	}
+
+	// forecast_days=2 : la case [0] = aujourd'hui, la case [1] = demain
+	meteoURL := "https://api.open-meteo.com/v1/forecast?latitude=44.84&longitude=-0.58&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Europe/Paris&forecast_days=2"
 	// 1. Envoie la requête GET
 	resp, err := http.Get(meteoURL)
 	if err != nil {
@@ -58,15 +76,15 @@ func main() {
 	if err != nil {
 		log.Fatal("Erreur JSON :", err)
 	}
-	// Amélioration a) : on vérifie que la météo n'est pas vide
-	if len(meteo.Daily.TempMin) == 0 || len(meteo.Daily.TempMax) == 0 || len(meteo.Daily.Pluie) == 0 {
-		log.Fatal("Pas de données météo reçues")
+	// On vérifie qu'il y a bien 2 jours de données
+	if len(meteo.Daily.TempMin) < 2 || len(meteo.Daily.TempMax) < 2 || len(meteo.Daily.Pluie) < 2 {
+		log.Fatal("Pas assez de données météo reçues")
 	}
 
-	fmt.Println("Min :", meteo.Daily.TempMin[0])
-	fmt.Println("Max :", meteo.Daily.TempMax[0])
-	fmt.Println("Pluie :", meteo.Daily.Pluie[0])
-	texte := fmt.Sprintf("🌤 Bonjour ! Météo à Bordeaux aujourd'hui\nMin %.0f °C · Max %.0f °C · Pluie %v %%", meteo.Daily.TempMin[0], meteo.Daily.TempMax[0], meteo.Daily.Pluie[0])
+	fmt.Println("Min :", meteo.Daily.TempMin[jour])
+	fmt.Println("Max :", meteo.Daily.TempMax[jour])
+	fmt.Println("Pluie :", meteo.Daily.Pluie[jour])
+	texte := fmt.Sprintf("%s\nMin %.0f °C · Max %.0f °C · Pluie %v %%", salutation, meteo.Daily.TempMin[jour], meteo.Daily.TempMax[jour], meteo.Daily.Pluie[jour])
 
 	// 1. Range le texte dans la struct
 	msg := MessageDiscord{
@@ -85,7 +103,7 @@ func main() {
 		log.Fatal("Erreur d'envoi :", err)
 	}
 	defer resp.Body.Close()
-	// Amélioration b) : on vérifie que Discord a accepté le message (204 = OK)
+	// On vérifie que Discord a accepté le message (204 = OK)
 	if resp.StatusCode >= 300 {
 		log.Fatal("Discord a refusé le message, code : ", resp.StatusCode)
 	}
